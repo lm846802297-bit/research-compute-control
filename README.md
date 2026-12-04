@@ -1,12 +1,12 @@
 # Research runner control
 
-Private control repository for trusted research jobs on a Windows self-hosted runner.
+Public archive and future control point for explicitly authorized research jobs on a Windows self-hosted runner.
 
 > **Research compute architecture:** [RESEARCH_COMPUTE_POLICY.md](RESEARCH_COMPUTE_POLICY.md) in each linked research repository is normative: ordinary GPT chat uses ChatGPT Linux for primary calculations; Codex/Work may use the user's Windows local environment or a GPT-managed cloud computer; GitHub stores canonical source/results; Actions is used for independent verification. This repository's Windows self-hosted Actions runner remains a separate, explicitly authorized cross-check path, even when it runs on the same physical PC used by Codex/Work.
 
 ## Current status
 
-The Windows self-hosted runner is configured for native Wolfram/Mathematica research jobs. The seven-isotope AFH v6.0 eight-response workflow is now pinned to LZ-3-body-for-hdm commit dcefbeb7ad705b6c03f2b4689200eb1d9252e67b. Its latest run (44222502400) is queued for the self-hosted runner; no native output or scientific validation is available yet. The workflow uploads an artifact to this control repository and does not publish to the research repository.
+**Status: Paused — the self-hosted runner is not currently enabled for research work.** Workflow definitions, source pins, provenance records, and prior run history are retained for possible future independent verification. Recent control-repository attempts were cancelled before producing a native calculation result; no successful native output is established by those attempts. Do not dispatch a compute workflow until the runner has been deliberately re-enabled, registered, online, and checked against the required local Wolfram/Python environment. Existing PRs #2, #4, and #5 remain open and unmerged while this repository is paused.
 
 ## Register the Windows runner
 
@@ -22,7 +22,7 @@ The custom label is mandatory for the diagnostic. A GPU label does not install d
 
 The project-wide [RESEARCH_COMPUTE_POLICY.md](RESEARCH_COMPUTE_POLICY.md) defines the primary-compute and independent-verification split. Use this Windows self-hosted runner only for explicitly scoped, trusted independent checks (including native Wolfram/Mathematica cross-checks when required); do not route the primary parameter scan here by default.
 
-- Only manually dispatched workflows in this private repository should use its runner. Do not execute untrusted PRs, arbitrary shell commands supplied as inputs, or unreviewed repository refs on the persistent host.
+- Only manually dispatched workflows in this public repository should use its runner. Do not execute untrusted PRs, arbitrary shell commands supplied as inputs, or unreviewed repository refs on the persistent host.
 - For cross-repository reusable workflows, use a reviewed full commit SHA for the workflow and separately pin the research source checkout to a reviewed full commit SHA. Record code, data and dependency versions, command, parameters, environment and hashes for each run.
 - Public research repos can expose a `workflow_call` entry point. Caller and called workflows owned by the same account can use runners available to the caller. Do not assume existing workflows are automatically compatible with Windows, the GPU, or `workflow_call`.
 - Private called workflows require explicit access settings. Cross-repository checkout of private source needs separately scoped read credentials; the control repository's `GITHUB_TOKEN` does not grant access to another private repository. Use least privilege and do not persist checkout credentials.
