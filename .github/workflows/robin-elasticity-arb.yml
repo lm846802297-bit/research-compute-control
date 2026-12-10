@@ -1,0 +1,160 @@
+name: Robin two-sided elasticity Arb cover
+
+on:
+  push:
+    branches:
+      - research/robin-elasticity-arb-run
+    paths:
+      - ".github/workflows/robin-elasticity-arb.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: robin-two-sided-elasticity-arb
+  cancel-in-progress: false
+
+jobs:
+  arb-cover:
+    runs-on: [self-hosted, Windows, X64, research-gpu]
+    timeout-minutes: 180
+    env:
+      PROJECT_REPO: lm846802297-bit/three-layer-fick-diffusion
+      PROJECT_SHA: 2ca74c05b509ad5c0afb296cac0f45744fb6b776
+    steps:
+      - name: Checkout control repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Checkout pinned Robin research source
+        uses: actions/checkout@v4
+        with:
+          repository: lm846802297-bit/three-layer-fick-diffusion
+          ref: 2ca74c05b509ad5c0afb296cac0f45744fb6b776
+          path: robin-project
+          persist-credentials: false
+
+      - name: Verify source fingerprint and collect hardware
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (git -C "$env:GITHUB_WORKSPACE\robin-project" rev-parse HEAD).Trim()
+          if ($actual -ne $env:PROJECT_SHA) {
+            throw "Pinned source mismatch: expected $env:PROJECT_SHA, got $actual"
+          }
+          $out = Join-Path $env:RUNNER_TEMP 'robin-two-sided-elasticity'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Get-CimInstance Win32_Processor |
+            Select-Object Name, NumberOfCores, NumberOfLogicalProcessors |
+            Format-List | Out-File (Join-Path $out 'hardware.txt')
+          Get-CimInstance Win32_ComputerSystem |
+            Select-Object TotalPhysicalMemory |
+            Format-List | Out-File (Join-Path $out 'hardware.txt') -Append
+          "OS=$([System.Environment]::OSVersion.VersionString)" |
+            Out-File (Join-Path $out 'hardware.txt') -Append
+          "SOURCE_SHA=$actual" |
+            Out-File (Join-Path $out 'hardware.txt') -Append
+          python --version 2>&1 |
+            Out-File (Join-Path $out 'python-version.txt')
+          python -c "import platform,sys; print(platform.platform()); print(platform.machine()); print(sys.version)" |
+            Out-File (Join-Path $out 'python-runtime.txt')
+          try {
+            nvidia-smi 2>&1 | Out-File (Join-Path $out 'gpu.txt')
+          } catch {
+            "GPU diagnostics unavailable; Arb computation is CPU-only." |
+              Out-File (Join-Path $out 'gpu.txt')
+          }
+
+      - name: Ensure python-flint 0.9.0 is available
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -c "import flint; assert flint.__version__ == '0.9.0'; print(flint.__version__)" 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            python -m pip install --disable-pip-version-check python-flint==0.9.0
+            if ($LASTEXITCODE -ne 0) { throw 'Could not install python-flint 0.9.0.' }
+          }
+          python -c "import flint; from flint import ctx; ctx.prec=100; print('python-flint',flint.__version__,'bits',ctx.prec)"
+          if ($LASTEXITCODE -ne 0) { throw 'python-flint import or 100-bit precision check failed.' }
+
+      - name: Run compact Arb smoke test
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'robin-two-sided-elasticity'
+          $research = Join-Path $env:GITHUB_WORKSPACE 'robin-project\research'
+          Push-Location $research
+          try {
+            python certify_elasticity_ratio_bounds.py --theta-pieces 2 --u-pieces 4 --max-depth 24 --workers 2 2>&1 |
+              Tee-Object -FilePath (Join-Path $out 'smoke-test.txt')
+            if ($LASTEXITCODE -ne 0) { throw 'Compact Arb smoke test failed.' }
+          }
+          finally {
+            Pop-Location
+          }
+
+      - name: Run full compact theorem-wedge Arb cover
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'robin-two-sided-elasticity'
+          $research = Join-Path $env:GITHUB_WORKSPACE 'robin-project\research'
+          Push-Location $research
+          try {
+            python certify_elasticity_ratio_bounds.py --theta-pieces 32 --u-pieces 32 --max-depth 28 --workers 4 2>&1 |
+              Tee-Object -FilePath (Join-Path $out 'arb-cover-output.txt')
+            if ($LASTEXITCODE -ne 0) { throw 'Full compact theorem-wedge Arb cover failed.' }
+          }
+          finally {
+            Pop-Location
+          }
+
+      - name: Write provenance and SHA256 manifest
+        if: always()
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'robin-two-sided-elasticity'
+          if (-not (Test-Path $out)) {
+            New-Item -ItemType Directory -Force -Path $out | Out-Null
+          }
+          $research = Join-Path $env:GITHUB_WORKSPACE 'robin-project\research'
+          $pythonVersion = (python --version 2>&1 | Out-String).Trim()
+          $runtime = (python -c "import platform,sys,flint; from flint import ctx; print(platform.platform()); print(platform.machine()); print(sys.version); print('python-flint='+flint.__version__); print('precision_bits='+str(ctx.prec))" 2>&1 | Out-String).Trim()
+          $manifest = [ordered]@{
+            repository = $env:PROJECT_REPO
+            source_commit = $env:PROJECT_SHA
+            workflow_run_id = $env:GITHUB_RUN_ID
+            workflow_run_attempt = $env:GITHUB_RUN_ATTEMPT
+            runner_os = 'Windows self-hosted'
+            python_version = $pythonVersion
+            runtime = $runtime
+            driver_path = 'research/certify_elasticity_ratio_bounds.py'
+            driver_sha256 = if (Test-Path (Join-Path $research 'certify_elasticity_ratio_bounds.py')) { (Get-FileHash (Join-Path $research 'certify_elasticity_ratio_bounds.py') -Algorithm SHA256).Hash.ToLower() } else { $null }
+            base_path = 'research/certify_interpolation.py'
+            base_sha256 = if (Test-Path (Join-Path $research 'certify_interpolation.py')) { (Get-FileHash (Join-Path $research 'certify_interpolation.py') -Algorithm SHA256).Hash.ToLower() } else { $null }
+            input_path = 'research/robin_elasticity_ratio_bounds_input.json'
+            input_sha256 = if (Test-Path (Join-Path $research 'robin_elasticity_ratio_bounds_input.json')) { (Get-FileHash (Join-Path $research 'robin_elasticity_ratio_bounds_input.json') -Algorithm SHA256).Hash.ToLower() } else { $null }
+            target = '2.9 < kappa3/(-kappa2) < 3.2 on theta in [0,1], 0<t<=0.025, u<=4'
+            optical_tail = 'not included in this compact Arb run'
+          }
+          $manifest | ConvertTo-Json -Depth 8 | Set-Content -Path (Join-Path $out 'run_manifest.json') -Encoding UTF8
+          $hashes = Get-ChildItem $out -File -Recurse |
+            Where-Object { $_.Name -ne 'SHA256SUMS.txt' } |
+            Sort-Object FullName |
+            ForEach-Object {
+              $relative = $_.FullName.Substring($out.Length + 1)
+              $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+              "$hash  $relative"
+            }
+          $hashes | Set-Content -Path (Join-Path $out 'SHA256SUMS.txt') -Encoding ASCII
+
+      - name: Upload Arb run archive
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: robin-two-sided-elasticity-arb
+          path: ${{ runner.temp }}/robin-two-sided-elasticity/
+          if-no-files-found: warn
+          retention-days: 90
